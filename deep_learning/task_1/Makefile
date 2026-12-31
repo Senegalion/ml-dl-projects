@@ -1,7 +1,7 @@
 PYTHON ?= .venv/bin/python
 RUN = PYTHONPATH=src $(PYTHON) -m face_analysis
 
-.PHONY: install train test-celeba select-widerface label-widerface test-widerface train-detector camera camera-cnn test zip
+.PHONY: install train test-celeba select-widerface label-widerface test-widerface train-detector camera camera-cnn report-figures report-camera report test zip
 
 install:
 	python3 -m venv .venv
@@ -32,10 +32,21 @@ camera:
 camera-cnn:
 	PYTHONPATH=src $(PYTHON) camera.py --detector cnn
 
+report-figures:
+	PYTHONPATH=src:. $(PYTHON) report/make_figures.py curves
+	PYTHONPATH=src:. $(PYTHON) report/make_figures.py celeba
+	PYTHONPATH=src:. $(PYTHON) report/make_figures.py widerface
+
+report-camera:
+	PYTHONPATH=src:. $(PYTHON) report/make_figures.py camera
+
+report:
+	cd report && tectonic report.tex
+
 test:
 	PYTHONPATH=src $(PYTHON) -m pytest -q tests
 
 zip:
 	rm -f source.zip
-	zip -r source.zip src tests resources camera.py Makefile pyproject.toml requirements.txt README.md \
+	zip -r source.zip src tests resources report/make_figures.py camera.py Makefile pyproject.toml requirements.txt README.md \
 		-x '*/__pycache__/*' '*.pyc' '*/.DS_Store'

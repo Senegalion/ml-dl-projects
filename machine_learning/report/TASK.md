@@ -23,6 +23,6 @@ Hints:
 Presentation of results for every approach should be similar to make their comparison easier. The descriptions should be concise and easy to review and understand. 
 
 Title: Machine Learning - Laboratory Tasks
-Authors of the report: Bartosz Nowacki 264357 & Łukasz Pelikan 246946
+Authors of the report: Bartosz Nowacki 264357 & Łukasz Pelikan 264368
 
 Place the `report.tex` file in the `\report\` directory. Use `pdflatex` to generate the pdf from the .tex file.

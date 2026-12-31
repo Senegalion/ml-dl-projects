@@ -7,7 +7,6 @@ from torch.utils.data import DataLoader, Dataset
 from torchmetrics.detection import MeanAveragePrecision
 from torchvision import datasets, tv_tensors
 from torchvision.io import ImageReadMode, decode_image
-from torchvision.models import MobileNet_V3_Large_Weights
 from torchvision.models.detection import fasterrcnn_mobilenet_v3_large_fpn
 from torchvision.ops import box_convert
 from torchvision.transforms import v2
@@ -19,7 +18,7 @@ from face_analysis.training import checkpoint_path, fit, metrics_path
 def build_detector() -> torch.nn.Module:
     return fasterrcnn_mobilenet_v3_large_fpn(
         weights=None,
-        weights_backbone=MobileNet_V3_Large_Weights.IMAGENET1K_V1,
+        weights_backbone=None,
         num_classes=2,
         min_size=config.DETECTOR_IMAGE_MIN_SIZE,
         max_size=config.DETECTOR_IMAGE_MAX_SIZE,
@@ -109,6 +108,7 @@ class FaceDetector(L.LightningModule):
     def validation_step(self, batch, batch_idx):
         images, targets = batch
         self.model.train()
+        self.model.backbone.eval()
         self.step(batch, "val")
         self.model.eval()
         self.val_map.update(self.model(list(images)), list(targets))

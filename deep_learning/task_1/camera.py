@@ -1,4 +1,5 @@
 import argparse
+from pathlib import Path
 
 import cv2
 from PIL import Image
@@ -9,6 +10,7 @@ from face_analysis.detector import CnnFaceDetector
 from face_analysis.inference import AttributePredictor, crop_face, default_device
 
 ATTRIBUTE_MODELS = ("male", "eyeglasses")
+FRAMES_DIR = Path("report/camera_frames")
 
 
 def detect(frame, detector):
@@ -78,10 +80,17 @@ if __name__ == '__main__':
         if i % skip == 0:
             boxes = find_faces(frame)
             labels = describe(frame, boxes, predictors, geometry)
+        raw_frame = frame.copy()
         draw(frame, boxes, labels)
         cv2.imshow('Test', frame)
-        if cv2.waitKey(1) & 0xFF == ord('q'):
+        key = cv2.waitKey(1) & 0xFF
+        if key == ord('q'):
             break
+        if key == ord('s'):
+            FRAMES_DIR.mkdir(parents=True, exist_ok=True)
+            path = FRAMES_DIR / f"{len(list(FRAMES_DIR.glob('*.png'))) + 1:02d}.png"
+            cv2.imwrite(str(path), raw_frame)
+            print(f"Saved {path}")
         i += 1
     cap.release()
     cv2.destroyAllWindows()

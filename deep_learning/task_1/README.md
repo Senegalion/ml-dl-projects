@@ -26,6 +26,9 @@ make test-widerface     # test both models on the labelled faces
 make train-detector     # train the face detector on WIDERFace
 make camera-cnn         # camera program with the trained CNN detector
 make camera             # camera program with the original cascade detector
+make report-figures     # figures of the report
+make report-camera      # camera figures from frames saved with the s key in the camera program
+make report             # compile report/report.pdf (needs tectonic)
 make test               # unit tests
 make zip                # build source.zip
 ```
@@ -130,13 +133,13 @@ WIDERFace annotations, so its geometry is also used for the hand-labelled WIDERF
 | Boxes | `scale` | `shift` |
 |---|---|---|
 | cascade (`face.xml`) | 2.23 | −0.34 |
-| WIDERFace annotations and the CNN detector | 1.31 | −0.14 |
+| WIDERFace annotations and the CNN detector | 1.27 | −0.14 |
 
 ## Face detector
 
-`fasterrcnn_mobilenet_v3_large_fpn` from torchvision with `weights=None`: the detector itself is trained from scratch
-and only the MobileNetV3 backbone starts from ImageNet weights. `num_classes=2` (background and face). Images are
-resized by the model so that the shorter side is 480 px and the longer at most 640 px.
+`fasterrcnn_mobilenet_v3_large_fpn` from torchvision with `weights=None` and `weights_backbone=None`: the whole
+network, including the MobileNetV3 backbone, is trained from scratch on WIDERFace. `num_classes=2` (background and
+face). Images are resized by the model so that the shorter side is 480 px and the longer at most 640 px.
 
 **Data.** WIDERFace `train` is split 90 / 10 (seed 42) into training and validation images. WIDERFace `val` is not used
 for training. Faces marked `invalid` or with zero size are dropped, and an image is kept only if it has 1 to 20 faces
@@ -154,8 +157,9 @@ classification and box losses of the RoI head. When the RPN gets better, it pass
 head's task becomes harder, so the head's losses grow while the detector improves. The total loss therefore rises
 during training and does not show which epoch is best. Early stopping and `ModelCheckpoint` use the **validation
 mAP@0.5** (`torchmetrics.detection.MeanAveragePrecision`) instead, with patience 3. The losses are still computed on
-the validation set and plotted. Training stopped after 10 epochs and the weights from epoch 7 were kept
-(validation mAP@0.5 = 0.846), see `artifacts/figures/detector_curves.png`.
+the validation set and plotted. Training stopped after 28 epochs and the weights from epoch 25 were kept
+(validation mAP@0.5 = 0.835), see `artifacts/figures/detector_curves.png`. The run was interrupted once and resumed
+from the checkpoint of epoch 24 with the full optimizer and early stopping state.
 
 **In the camera program** a detection is accepted when its score is at least 0.7. `make camera-cnn` uses this
 detector and `make camera` the original cascade, so both can be compared on the same scene.
@@ -166,5 +170,5 @@ detector and `make camera` the original cascade, so both can be compared on the 
 |---|---|---|---|---|---|
 | `Eyeglasses`, custom CNN | CelebA test | 99.2 % | 0.900 | 0.990 | 0.943 |
 | `Male`, ResNet18 | CelebA test | 98.5 % | 0.985 | 0.977 | 0.981 |
-| `Eyeglasses`, custom CNN | WIDERFace (358 faces) | 97.5 % | 0.923 | 0.857 | 0.889 |
-| `Male`, ResNet18 | WIDERFace (358 faces) | 90.8 % | 0.904 | 0.928 | 0.916 |
+| `Eyeglasses`, custom CNN | WIDERFace (358 faces) | 97.8 % | 0.947 | 0.857 | 0.900 |
+| `Male`, ResNet18 | WIDERFace (358 faces) | 90.5 % | 0.899 | 0.927 | 0.913 |

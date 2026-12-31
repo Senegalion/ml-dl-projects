@@ -7,3 +7,4 @@ data/
 artifacts/
 source.zip
 *.log
+report/camera_frames/

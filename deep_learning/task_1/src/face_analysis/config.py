@@ -35,7 +35,7 @@ class FaceBoxGeometry:
 
 FACE_BOX_GEOMETRY = {
     "cascade": FaceBoxGeometry(scale=2.23, shift=-0.34),
-    "cnn": FaceBoxGeometry(scale=1.31, shift=-0.14),
+    "cnn": FaceBoxGeometry(scale=1.27, shift=-0.14),
 }
 
 

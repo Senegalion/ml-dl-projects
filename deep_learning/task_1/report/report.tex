@@ -1,0 +1,367 @@
+% Kompilacja: make report (tectonic) albo latexmk -pdf report.tex
+\documentclass[11pt,a4paper]{article}
+
+\usepackage{iftex}
+\ifPDFTeX
+  \usepackage[utf8]{inputenc}
+  \usepackage[T1]{fontenc}
+  \usepackage{lmodern}
+\else
+  \usepackage{fontspec}
+\fi
+\usepackage[polish]{babel}
+\usepackage[hmargin=2cm,top=1.6cm,bottom=1.9cm,footskip=0.9cm]{geometry}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{graphicx}
+\graphicspath{{figures/}}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{float}
+\usepackage{titlesec}
+\titlespacing*{\section}{0pt}{4pt}{4pt}
+\titlespacing*{\paragraph}{0pt}{6pt plus 2pt}{0.8em}
+\usepackage[font=small,skip=4pt]{caption}
+\usepackage[hidelinks]{hyperref}
+
+\setlist{itemsep=1pt,topsep=2pt}
+\setlength{\textfloatsep}{8pt}
+\setlength{\intextsep}{8pt}
+
+\input{detector_numbers.tex}
+
+% Miejsca do uzupełnienia po zebraniu klatek z kamery
+\newcommand{\todo}[1]{\textcolor{red}{\textbf{[DO UZUPEŁNIENIA: #1]}}}
+\newcommand{\camerafigure}[1]{%
+  \IfFileExists{figures/#1}{\includegraphics[width=\textwidth,height=0.5\textheight,keepaspectratio]{#1}}{%
+    \fcolorbox{red}{white}{\parbox[c][5cm][c]{0.95\textwidth}{\centering
+      \todo{zrzuty z kamery: \texttt{make camera-cnn}, klawisz \texttt{s}, potem \texttt{make report-camera}}}}}}
+
+\begin{document}
+
+\begin{center}
+    {\Large\bfseries Rozpoznawanie cech i detekcja twarzy\par}
+    \vspace{3pt}
+    {Uczenie głębokie, zadanie 1 \quad$\cdot$\quad Bartosz Nowacki 264357 \quad$\cdot$\quad Łukasz Pelikan 264368\par}
+\end{center}
+
+% ---------------------------------------------------------------- strona 1
+\section{Model własny: atrybut \texttt{Eyeglasses}}
+
+\paragraph{Architektura.}
+Sieć w stylu VGG: cztery bloki splotowe, globalne uśrednianie i jedna warstwa liniowa, razem
+$1{,}17$ mln parametrów. Wejściem jest obraz $3\times64\times64$ o wartościach przeskalowanych do $[-1, 1]$.
+
+\begin{table}[H]
+    \centering
+    \small
+    \begin{tabularx}{\textwidth}{@{}l X l@{}}
+        \toprule
+        Etap & Warstwy & Wyjście \\
+        \midrule
+        blok 1 & $2\times$ [Conv $3\times3$, BatchNorm, ReLU], MaxPool $2\times2$ & $32\times32\times32$ \\
+        blok 2 & jak wyżej & $64\times16\times16$ \\
+        blok 3 & jak wyżej & $128\times8\times8$ \\
+        blok 4 & jak wyżej & $256\times4\times4$ \\
+        klasyfikator & globalne uśrednianie, Dropout ($p=0{,}3$), warstwa liniowa & $1$ (logit) \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+\paragraph{Uzasadnienie.}
+Dwa sploty $3\times3$ obejmują pole $5\times5$ mniejszą liczbą parametrów niż jeden splot $5\times5$ i dodają drugą
+nieliniowość. BatchNorm stabilizuje uczenie, a globalne uśrednianie zamiast dużych warstw gęstych oraz Dropout
+ograniczają przeuczenie. Okulary to lokalny, kontrastowy wzór wokół oczu, dlatego wystarcza
+niewielka sieć i mała rozdzielczość.
+
+\paragraph{Dane i niezbalansowanie.}
+Użyto oryginalnego podziału CelebA (162\,770 obrazów treningowych, 19\,867 walidacyjnych, 19\,962 testowych).
+Z każdego obrazu wycinany jest środkowy kwadrat $148\times148$ z twarzą. Okulary ma tylko $6{,}5\%$ osób, więc
+model odpowiadający zawsze ,,brak'' miałby $93{,}5\%$ dokładności. Dlatego klasa pozytywna
+ma w funkcji celu wagę $w = N_-/N_+ = 14{,}47$.
+
+\paragraph{Uczenie.}
+Funkcją celu jest ważona binarna entropia krzyżowa ($z_i$ to logit, $y_i$ etykieta):
+\[ L = -\tfrac{1}{N}\textstyle\sum_i \left[ w\,y_i \log \sigma(z_i) + (1-y_i)\log(1-\sigma(z_i)) \right]. \]
+Optymalizator to AdamW (krok uczenia $10^{-3}$, \emph{weight decay} $10^{-4}$), wsad 128, limit 30 epok.
+\textbf{Early stopping} kończy uczenie po 3 epokach bez poprawy funkcji celu na zbiorze walidacyjnym, a do testów trafiają
+wagi z najlepszej epoki. Uczenie trwało 14 epok, najlepsza była 11.\ (strata walidacyjna $0{,}064$).
+
+\paragraph{Augmentacja} (tylko zbiór treningowy) naśladuje warunki WIDERFace i kamery: odbicie poziome, obrót do
+$\pm10^\circ$, rozmycie Gaussa ($p=0{,}2$), losowe kadrowanie $75$--$100\%$ powierzchni, zmiany jasności, kontrastu i
+nasycenia ($\pm30\%$) oraz odcienia ($\pm5\%$), skala szarości ($p=0{,}1$).
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.72\textwidth]{eyeglasses_loss.png}
+    \caption{Uczenie modelu \texttt{Eyeglasses}. Strata walidacyjna bywa niższa od treningowej, bo augmentacja i Dropout
+    działają tylko podczas treningu.}
+    \label{fig:eyeglasses-loss}
+\end{figure}
+
+% ---------------------------------------------------------------- strona 2
+\newpage
+\section{Transfer learning i fine tuning: atrybut \texttt{Male}}
+
+\paragraph{Model bazowy.}
+Wykorzystano ResNet18 z torchvision, wstępnie wytrenowany na ImageNet (wagi \texttt{IMAGENET1K\_V1}). Składa się on z
+wejściowego splotu $7\times7$, ośmiu bloków resztkowych po dwa sploty $3\times3$ (kanały 64, 128, 256, 512) i
+globalnego uśredniania. Połączenia skrótowe $y = F(x) + x$ ułatwiają przepływ gradientu. Płeć zależy od wielu
+subtelnych cech twarzy i włosów, więc bogate, gotowe cechy są tu bardziej przydatne niż przy okularach, a ResNet18 jest
+najmniejszym modelem tej rodziny i pozwala na trening na laptopie.
+
+\paragraph{Adaptacja do zadania.}
+Ostatnią warstwę, klasyfikującą 1000 klas ImageNet, zastąpiono warstwą \texttt{Linear(512, 1)} zwracającą jeden logit.
+Po zmianie model ma $11{,}2$ mln parametrów.
+
+\paragraph{Przygotowanie danych.}
+Dane spełniają założenia, przy których powstały wagi: kadr $148\times148$ jest skalowany do $224\times224$, a kanały są
+normalizowane średnią $(0{,}485;\ 0{,}456;\ 0{,}406)$ i odchyleniem $(0{,}229;\ 0{,}224;\ 0{,}225)$ z ImageNet.
+Podział zbioru i augmentacja są takie same jak dla modelu własnego.
+
+\paragraph{Dwa etapy uczenia.}
+\begin{enumerate}
+    \item \textbf{Transfer learning:} wszystkie warstwy poza nową są zamrożone, a sieć bazowa działa w trybie
+          ewaluacji, więc statystyki BatchNorm pozostają takie jak dla ImageNet. Uczone jest tylko 513 parametrów,
+          krok uczenia wynosi $10^{-3}$.
+    \item \textbf{Fine tuning:} najlepszy model z etapu 1 jest odmrażany i uczony w całości z dziesięciokrotnie
+          mniejszym krokiem $10^{-4}$, aby dostroić gotowe cechy, a nie je zniszczyć.
+\end{enumerate}
+
+\paragraph{Funkcja celu i niezbalansowanie.}
+Tak jak poprzednio użyto ważonej entropii krzyżowej i AdamW (\emph{weight decay} $10^{-4}$, wsad 128). Mężczyźni stanowią
+$41{,}9\%$ zbioru treningowego, więc niezbalansowanie jest niewielkie i waga klasy pozytywnej wynosi tylko $1{,}38$.
+
+\paragraph{Zapobieganie przeuczeniu.}
+W każdym etapie osobno działa early stopping na stracie walidacyjnej (cierpliwość 3 epoki, limit 30) i zapis najlepszych
+wag. Przebieg podsumowuje tabela~\ref{tab:male-stages}.
+
+\begin{table}[H]
+    \centering
+    \small
+    \caption{Najlepsza epoka obu etapów, zbiór walidacyjny CelebA.}
+    \label{tab:male-stages}
+    \begin{tabularx}{\textwidth}{@{}X ccccc@{}}
+        \toprule
+        Etap & Liczba epok & Najlepsza epoka & Strata & Dokładność & F1 \\
+        \midrule
+        Transfer learning & 12 & 9 & $0{,}218$ & $92{,}8\%$ & $0{,}916$ \\
+        Fine tuning       & 11 & 8 & $\mathbf{0{,}033}$ & $\mathbf{99{,}0\%}$ & $\mathbf{0{,}989}$ \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\textwidth]{male_loss.png}
+    \caption{Uczenie modelu \texttt{Male} w obu etapach (różne skale osi pionowych).}
+    \label{fig:male-loss}
+\end{figure}
+
+\paragraph{Wnioski.}
+Cechy z ImageNet bez zmian dają już prawie $93\%$ dokładności, ale strata szybko przestaje spadać, bo sama warstwa liniowa
+nie wystarcza. Po odmrożeniu sieci strata spada ponad sześciokrotnie. Od 9.\ epoki fine tuningu
+strata treningowa nadal maleje, a walidacyjna rośnie. To początek przeuczenia, przed którym chroni early stopping.
+
+% ---------------------------------------------------------------- strona 3
+\newpage
+\section{Wyniki na zbiorze testowym CelebA}
+
+Oba modele sprawdzono na całej części testowej CelebA (19\,962 obrazy), nieużywanej podczas uczenia. Próg decyzji
+dla wyjścia sigmoidalnego wynosi $0{,}5$. Klasą pozytywną są okulary oraz mężczyzna.
+
+\begin{table}[H]
+    \centering
+    \small
+    \caption{Wyniki na zbiorze testowym CelebA.}
+    \label{tab:celeba}
+    \begin{tabularx}{\textwidth}{@{}X ccccc@{}}
+        \toprule
+        Model & Dokładność & Precyzja & Czułość & Swoistość & F1 \\
+        \midrule
+        \texttt{Eyeglasses}, własna sieć & $99{,}2\%$ & $0{,}900$ & $0{,}990$ & $0{,}992$ & $0{,}943$ \\
+        \texttt{Male}, ResNet18          & $98{,}5\%$ & $0{,}985$ & $0{,}977$ & $0{,}991$ & $0{,}981$ \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.55\textwidth]{celeba_confusion.png}
+    \caption{Macierze pomyłek, zbiór testowy CelebA (procenty w wierszach).}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{celeba_eyeglasses_examples.png}\\[4pt]
+    \includegraphics[width=0.85\textwidth]{celeba_male_examples.png}
+    \caption{Losowe przykłady poprawnych i błędnych klasyfikacji. Nad zdjęciem etykieta i $p$, czyli
+    prawdopodobieństwo klasy pozytywnej.}
+    \label{fig:celeba-examples}
+\end{figure}
+
+\paragraph{Omówienie.}
+\begin{itemize}
+    \item \textbf{Okulary:} model pominął tylko 13 z 1289 osób w okularach, ale 142 razy wykrył je niesłusznie. Sprzyja
+          temu duża waga klasy pozytywnej, która podnosi czułość kosztem precyzji.
+    \item \textbf{Płeć:} częściej mylony jest mężczyzna z kobietą (181) niż odwrotnie (115). Wśród błędów
+          widać długie lub jasne włosy u osób oznaczonych jako mężczyźni oraz krótkie włosy u kobiet.
+    \item \textbf{Etykiety:} część błędów z rysunku~\ref{fig:celeba-examples} wygląda na pomyłki w samym
+          zbiorze, np.\ osoby oznaczone jako noszące okulary, u których ich nie widać.
+\end{itemize}
+
+% ---------------------------------------------------------------- strona 4
+\newpage
+\section{Wyniki na zbiorze WIDERFace}
+
+\paragraph{Przygotowanie zbioru.}
+Z części treningowej WIDERFace wybrano automatycznie obrazy z 3--5 twarzami, na których \emph{każda} twarz ma krótszy bok
+co najmniej 40 pikseli i najlepszą wartość każdej flagi jakości: brak rozmycia, normalne oświetlenie, brak
+zasłonięcia, typowa poza, poprawna adnotacja. Warunki spełnia 348 obrazów. Wylosowano z nich 100, zawierających 358
+twarzy. Każdej ręcznie przypisano oba atrybuty. Za okulary uznawano także okulary
+przeciwsłoneczne i podniesione na czoło.
+
+\paragraph{Kadrowanie.}
+Ramki WIDERFace ciasno obejmują twarz, a modele uczono na szerszym kadrze CelebA. Wycinany jest więc kwadrat o boku
+$1{,}27 \cdot \max(w, h)$, przesunięty w górę o $0{,}14\,h$. Wartości dobrano na 300 obrazach CelebA,
+dopasowując średnią ramkę detektora do kadru $148\times148$.
+
+\begin{table}[H]
+    \centering
+    \small
+    \caption{Wyniki dla 358 twarzy ze zbioru WIDERFace.}
+    \label{tab:wider}
+    \begin{tabularx}{\textwidth}{@{}X ccccc@{}}
+        \toprule
+        Model & Dokładność & Precyzja & Czułość & Swoistość & F1 \\
+        \midrule
+        \texttt{Eyeglasses}, własna sieć & $97{,}8\%$ & $0{,}947$ & $0{,}857$ & $0{,}994$ & $0{,}900$ \\
+        \texttt{Male}, ResNet18          & $90{,}5\%$ & $0{,}899$ & $0{,}927$ & $0{,}879$ & $0{,}913$ \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.42\textwidth]{widerface_confusion.png}
+    \caption{Macierze pomyłek, WIDERFace (procenty w wierszach).}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.7\textwidth]{widerface_eyeglasses_examples.png}\\[4pt]
+    \includegraphics[width=0.7\textwidth]{widerface_male_examples.png}
+    \caption{Losowe przykłady poprawnych i błędnych klasyfikacji, oznaczenia jak na rysunku~\ref{fig:celeba-examples}.}
+\end{figure}
+
+\paragraph{Omówienie.}
+\begin{itemize}
+    \item Oba wyniki są niższe niż na CelebA, bo zmienia się rozkład danych: zamiast wyrównanych portretów są
+          tu profile, nakrycia głowy i dzieci.
+    \item \textbf{Okulary:} pominięto 6 z 42. Na pokazanych przykładach są widziane z profilu, w cieniu czapki lub
+          podniesione na czoło.
+          Jeden błąd zmienia tu czułość aż o $2{,}4$ p.p.
+    \item \textbf{Płeć:} spadek o $8{,}0$ p.p.\ jest większy. Wśród błędów są małe dzieci, prawdopodobnie rzadkie w CelebA
+          (zdjęcia znanych osób), oraz twarze z profilu, w półmroku lub częściowo zasłonięte.
+\end{itemize}
+
+% ---------------------------------------------------------------- strona 5
+\newpage
+\section{Wyniki w programie z kamerą}
+
+\paragraph{Działanie programu.}
+W udostępnionym programie dla każdej wykrytej twarzy wycinany jest kadr odpowiadający kadrowi CelebA, a następnie oba
+modele określają atrybuty. Nad ramką wypisywana jest klasa i jej prawdopodobieństwo. Detekcja i klasyfikacja
+wykonywane są co piątą klatkę, a wynik jest wyświetlany także na klatkach pośrednich. Poniższe przykłady uzyskano z
+własnym detektorem z rozdziału~\ref{sec:detector}.
+
+\begin{figure}[H]
+    \centering
+    \camerafigure{camera_attributes.png}
+    \caption{Atrybuty rozpoznane na obrazie z kamery w różnych warunkach. \todo{opis klatek}}
+    \label{fig:camera-attributes}
+\end{figure}
+
+\paragraph{Omówienie.}
+\todo{wnioski z klatek: światło dobre i słabe, twarz na wprost i z profilu, blisko i daleko, okulary i ich brak}
+
+% ---------------------------------------------------------------- strona 6
+\newpage
+\section{Własny detektor twarzy}
+\label{sec:detector}
+
+\paragraph{Architektura.}
+Zastosowano dwuetapowy detektor Faster R-CNN z torchvision z siecią bazową MobileNetV3
+(\texttt{fasterrcnn\_mobilenet\_v3\_large\_fpn}). Ma on w sumie $19{,}0$ mln parametrów.
+
+\begin{table}[H]
+    \centering
+    \small
+    \begin{tabularx}{\textwidth}{@{}l X@{}}
+        \toprule
+        Element & Rola \\
+        \midrule
+        MobileNetV3-Large & lekka sieć bazowa wyznaczająca mapy cech \\
+        FPN & łączy mapy o różnych rozdzielczościach (po 256 kanałów), co pomaga przy twarzach różnej wielkości \\
+        RPN & proponuje obszary na podstawie kotwic o rozmiarach 32--512 pikseli i trzech proporcjach \\
+        Głowica RoI & dla każdej propozycji określa klasę i poprawia współrzędne ramki \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+\noindent Wybrano ten wariant, ponieważ lekka sieć bazowa pozwala używać detektora na obrazie z kamery.
+
+\paragraph{Adaptacja.}
+Liczbę klas ustawiono na 2 (tło i twarz). Obrazy są skalowane tak, aby krótszy bok miał 480, a dłuższy najwyżej
+640 pikseli. \textbf{Cała sieć jest uczona od zera}, bez wstępnie wytrenowanych wag, również w sieci bazowej.
+
+\paragraph{Dane.}
+Część treningową WIDERFace podzielono losowo na zbiór treningowy ($90\%$) i walidacyjny ($10\%$). Usunięto ramki
+niepoprawne i puste, a następnie zostawiono obrazy z 1--20 twarzami, z których każda ma co najmniej 24 piksele. Tłumy bardzo małych
+twarzy nie występują przed kamerą, a tak małe ramki wprowadzałyby głównie szum. Z 12\,880 obrazów zostało
+8202: 7382 treningowe i 820 walidacyjnych.
+
+\paragraph{Augmentacja.}
+Odbicie poziome (razem z ramkami) oraz zmiany jasności, kontrastu, nasycenia ($\pm30\%$) i odcienia ($\pm5\%$).
+
+\paragraph{Uczenie.}
+Funkcja celu jest sumą czterech składników: klasyfikacji i regresji ramek w RPN oraz klasyfikacji i regresji
+ramek w głowicy RoI.
+Użyto SGD (krok uczenia $0{,}005$, momentum $0{,}9$, \emph{weight decay} $5\cdot10^{-4}$), wsadu 8 i limitu 30 epok.
+
+\paragraph{Early stopping.}
+Suma strat nie wskazuje najlepszej epoki. Im lepsze propozycje daje RPN, tym więcej prawdziwych twarzy i trudniejszych
+ramek trafia do głowicy, więc jej strata rośnie, choć detektor się poprawia (rysunek~\ref{fig:detector}). Dlatego
+kryterium jest \textbf{mAP@0.5 na zbiorze walidacyjnym} z cierpliwością 3 epok. Uczenie trwało
+\DetEpochs{} epok, a wybrano wagi z epoki \DetBestEpoch{} (mAP@0.5 $= \DetBestMap$).
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\textwidth]{detector_curves.png}
+    \caption{Uczenie detektora: funkcja celu (po lewej) i mAP@0.5 (po prawej).}
+    \label{fig:detector}
+\end{figure}
+
+% ---------------------------------------------------------------- strona 7
+\newpage
+\section{Detektor twarzy w programie z kamerą}
+
+\paragraph{Sposób porównania.}
+Detektor kaskadowy w programie zastąpiono wytrenowaną siecią wczytywaną z pliku. Przyjmowane są detekcje o
+pewności co najmniej $0{,}7$. Oba detektory uruchomiono na tych samych klatkach z kamery, więc różnice nie wynikają ze
+zmiany sceny. Kaskada działa z ustawieniami z udostępnionego programu, czyli szuka twarzy o boku 100--200
+pikseli.
+
+\begin{figure}[H]
+    \centering
+    \camerafigure{camera_detectors.png}
+    \caption{Te same klatki: detektor kaskadowy (góra) i własny detektor CNN (dół). \todo{opis klatek}}
+    \label{fig:camera-detectors}
+\end{figure}
+
+\paragraph{Omówienie.}
+\todo{porównanie na podstawie klatek: pominięte twarze, fałszywe detekcje, dokładność ramek, profil, słabe światło,
+odległość}
+
+\end{document}
